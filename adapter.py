@@ -503,6 +503,29 @@ class ProviderAntigravityCLI(Provider):
         return ("\n\n".join(sections) if sections else "Hello"), extra_images
 
     @staticmethod
+    def _sanitize_final_text(text: str) -> str:
+        """清洗输出文本中的残留 XML 工具标签与 Google 安全过滤器系统提示。"""
+        if not text:
+            return ""
+        # 1. 移除已正常闭合的 <astrbot_tool_call>...</astrbot_tool_call>
+        cleaned = _TOOL_CALL_RE.sub("", text)
+        # 2. 移除因上游安全拦截被截断而未闭合的 <astrbot_tool_call>...
+        cleaned = re.sub(
+            r"<astrbot_tool_call>.*?(?=(?:\n\s*(?:⚠️|Your previous response))|\Z)",
+            "",
+            cleaned,
+            flags=re.DOTALL,
+        )
+        # 3. 移除 Google Content Safety Filters 注入的内部重试告警提示
+        cleaned = re.sub(
+            r"(?:⚠️\s*)?Your previous response was blocked by content safety filters:.*?(?:Retries remaining:\s*\d+\s*|\n\n|\Z)",
+            "",
+            cleaned,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        return cleaned.strip()
+
+    @staticmethod
     def _parse_tool_calls(full_text: str) -> tuple[str, list[str], list[dict[str, Any]], list[str]]:
         """从模型输出中提取 `<astrbot_tool_call>` 请求并返回清理后的纯文本。"""
         names: list[str] = []
@@ -531,7 +554,7 @@ class ProviderAntigravityCLI(Provider):
             args_list.append(tool_args)
             ids.append(f"call_{uuid.uuid4().hex[:12]}")
 
-        cleaned = _TOOL_CALL_RE.sub("", full_text).strip() if names else full_text.strip()
+        cleaned = ProviderAntigravityCLI._sanitize_final_text(full_text) if names else full_text.strip()
         return cleaned, names, args_list, ids
 
     @staticmethod
@@ -836,7 +859,7 @@ class ProviderAntigravityCLI(Provider):
                 )
                 return
 
-        final_text = raw_full.strip()
+        final_text = self._sanitize_final_text(raw_full)
         if not final_text and denied_items:
             final_text = (
                 "当前已启用纯聊天模式，已拦截工具调用请求："
