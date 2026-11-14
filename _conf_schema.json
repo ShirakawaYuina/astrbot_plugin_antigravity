@@ -1,0 +1,45 @@
+{
+    "antigravity": {
+        "description": "Antigravity CLI (agy) 纯聊天设置",
+        "hint": "配置 agy ACP 常驻服务的网络代理、超时与联网搜索权限（彻底禁止本地文件读写与命令执行）。",
+        "type": "object",
+        "items": {
+            "proxy": {
+                "description": "网络代理地址",
+                "hint": "供 agy 访问 Google 服务使用的 HTTP/HTTPS 代理，例如 http://mihomo:7890。若已在 Provider 配置中填写 proxy，则优先使用 Provider 配置。",
+                "type": "string",
+                "default": "http://mihomo:7890"
+            },
+            "allow_web_search": {
+                "description": "允许联网搜索",
+                "hint": "仅放行 agy 的联网搜索与网页正文读取（search_web / read_url_content），仍然彻底禁止本地文件读写、终端命令与浏览器操作。",
+                "type": "bool",
+                "default": true
+            },
+            "enable_astrbot_tools": {
+                "description": "启用 AstrBot LLM 工具桥接",
+                "hint": "允许模型调用 AstrBot 及其他插件注册的 @filter.llm_tool 函数工具（如表情包、群管、自定义插件工具等）。",
+                "type": "bool",
+                "default": true
+            },
+            "timeout": {
+                "description": "单次调用超时（秒）",
+                "hint": "单轮对话等待回复的最大超时时间（秒）。",
+                "type": "int",
+                "default": 180
+            },
+            "enable_sandbox_flag": {
+                "description": "启用 --sandbox 沙箱隔离",
+                "hint": "启动 agy acp 时附加 --sandbox 参数作为额外安全隔离。",
+                "type": "bool",
+                "default": true
+            },
+            "cli_path": {
+                "description": "自定义 agy 可执行文件路径",
+                "hint": "留空时自动查找 plugin_data/astrbot_plugin_antigravity/bin/agy 或系统 PATH。",
+                "type": "string",
+                "default": ""
+            }
+        }
+    }
+}
