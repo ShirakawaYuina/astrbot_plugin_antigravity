@@ -1,7 +1,7 @@
 name: astrbot_plugin_antigravity
 display_name: Antigravity CLI 模型适配器
 desc: 将 Google Antigravity CLI (agy) 通过常驻 ACP 服务注册为 AstrBot 纯聊天对话模型提供商。
-version: v0.4.2
+version: v0.4.3
 author: AsryMiu
 repo: https://github.com/ShirakawaYuina/astrbot_plugin_antigravity
 support_platforms: []

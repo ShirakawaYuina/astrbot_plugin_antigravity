@@ -31,7 +31,7 @@ except Exception as exc:
     PLUGIN_NAME,
     "mmdong",
     "将 Google Antigravity CLI (agy) 注册为 AstrBot 纯聊天对话模型提供商",
-    "0.4.2",
+    "0.4.3",
 )
 class AntigravityPlugin(Star):
     """管理 Antigravity CLI 常驻 ACP 服务、沙箱策略与诊断指令。"""
@@ -101,14 +101,14 @@ class AntigravityPlugin(Star):
         self,
         event: AstrMessageEvent,
         action: str = "status",
-        *args: str,
+        target_model: str = "",
     ) -> Any:
         """诊断与查看 Antigravity CLI 状态：`/agy [status|models|test]`。
 
         Args:
             event: 当前消息事件。
             action: 子命令（`status`、`models` 或 `test`）。
-            *args: 额外参数（如测试时指定模型名）。
+            target_model: 额外参数（如测试时指定模型名）。
         """
         action = action.lower().strip()
         cfg = get_antigravity_settings()
@@ -123,13 +123,13 @@ class AntigravityPlugin(Star):
             return
 
         if action == "test":
-            target_model = args[0] if args else "gemini-3.8-flash-low"
-            yield event.plain_result(f"⏳ 正在通过 ACP 常驻服务测试 [{target_model}]...")
+            model_name = target_model.strip() if target_model.strip() else "gemini-3.8-flash-low"
+            yield event.plain_result(f"⏳ 正在通过 ACP 常驻服务测试 [{model_name}]...")
             provider = adapter.ProviderAntigravityCLI(
                 {
                     "id": "antigravity_cli_diag",
                     "type": "antigravity_cli",
-                    "model": target_model,
+                    "model": model_name,
                     "proxy": cfg.get("proxy", "http://mihomo:7890"),
                     "timeout": cfg.get("timeout", 180),
                 },
@@ -137,11 +137,11 @@ class AntigravityPlugin(Star):
             )
             t0 = time.monotonic()
             try:
-                resp = await provider.text_chat(prompt="请只回复：OK", model=target_model)
+                resp = await provider.text_chat(prompt="请只回复：OK", model=model_name)
                 cost = round(time.monotonic() - t0, 2)
                 yield event.plain_result(
                     f"✅ Antigravity ACP 测试成功（{cost}s）\n"
-                    f"• 模型: {target_model}\n"
+                    f"• 模型: {model_name}\n"
                     f"• 回复: {resp.completion_text}"
                 )
             except Exception as exc:
