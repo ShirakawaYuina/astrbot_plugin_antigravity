@@ -53,6 +53,21 @@ _TOOL_CALL_RE = re.compile(
     re.DOTALL,
 )
 
+# agy 内部网络重试提示（非模型输出），需从流式文本与最终文本中过滤
+_CLI_NOTICE_RE = re.compile(
+    r"^\s*(?:⚠️?\s*)?(?:"
+    r"API error \(attempt \d+\)"
+    r"|Your previous response was blocked by content safety filters"
+    r"|Retries remaining:"
+    r")",
+    re.IGNORECASE,
+)
+_CLI_NOTICE_PREFIXES = (
+    "API error (attempt",
+    "Your previous response was blocked",
+    "Retries remaining:",
+)
+
 # 允许 AstrBot 热重载插件时覆盖已注册的适配器定义，避免命名冲突报错
 provider_cls_map.pop("antigravity_cli", None)
 provider_registry[:] = [p for p in provider_registry if p.type != "antigravity_cli"]
@@ -523,6 +538,12 @@ class ProviderAntigravityCLI(Provider):
             cleaned,
             flags=re.DOTALL | re.IGNORECASE,
         )
+        # 4. 移除 agy 网络异常时的内部 API 重试提示（如 ⚠ API error (attempt 1): ...: EOF）
+        cleaned = re.sub(
+            r"(?m)^[ \t]*(?:⚠️?[ \t]*)?(?:API error \(attempt \d+\)|Retries remaining:)[^\n]*(?:\n|\Z)",
+            "",
+            cleaned,
+        )
         return cleaned.strip()
 
     @staticmethod
@@ -743,6 +764,7 @@ class ProviderAntigravityCLI(Provider):
 
         chunks: list[str] = []
         stream_buf = ""
+        notice_buf = ""
         suppress_stream = False
         result_obj: dict[str, Any] = {}
         denied_items: list[str] = []
@@ -767,39 +789,62 @@ class ProviderAntigravityCLI(Provider):
                 if su_type == "agent_message_chunk" and content.get("type") == "text":
                     delta = content.get("text")
                     if isinstance(delta, str) and delta:
-                        chunks.append(delta)
-                        if not tools_enabled:
-                            yield LLMResponse(
-                                role="assistant",
-                                result_chain=MessageChain(chain=[Comp.Plain(delta)]),
-                                is_chunk=True,
-                            )
-                        elif not suppress_stream:
-                            stream_buf += delta
-                            if _TOOL_TAG_OPEN in stream_buf:
-                                before_tag = stream_buf.split(_TOOL_TAG_OPEN, 1)[0]
-                                if before_tag:
-                                    yield LLMResponse(
-                                        role="assistant",
-                                        result_chain=MessageChain(
-                                            chain=[Comp.Plain(before_tag)]
-                                        ),
-                                        is_chunk=True,
-                                    )
-                                stream_buf = ""
-                                suppress_stream = True
-                            else:
-                                safe_emit, stream_buf = self._flush_safe_prefix(
-                                    stream_buf
+                        # 按行过滤 agy 内部网络重试提示，避免其混入聊天正文
+                        notice_buf += delta
+                        notice_lines = notice_buf.split("\n")
+                        notice_buf = notice_lines.pop()
+                        delta = ""
+                        for line in notice_lines:
+                            if _CLI_NOTICE_RE.match(line):
+                                logger.debug(
+                                    "[Antigravity] 已过滤 CLI 内部提示: %s", line[:160]
                                 )
-                                if safe_emit:
-                                    yield LLMResponse(
-                                        role="assistant",
-                                        result_chain=MessageChain(
-                                            chain=[Comp.Plain(safe_emit)]
-                                        ),
-                                        is_chunk=True,
-                                    )
+                                continue
+                            delta += line + "\n"
+                        pending = notice_buf.lstrip()
+                        if pending and not (
+                            pending.startswith("⚠")
+                            or any(
+                                prefix.startswith(pending)
+                                or pending.startswith(prefix)
+                                for prefix in _CLI_NOTICE_PREFIXES
+                            )
+                        ):
+                            delta += notice_buf
+                            notice_buf = ""
+                    if not delta:
+                        continue
+                    chunks.append(delta)
+                    if not tools_enabled:
+                        yield LLMResponse(
+                            role="assistant",
+                            result_chain=MessageChain(chain=[Comp.Plain(delta)]),
+                            is_chunk=True,
+                        )
+                    elif not suppress_stream:
+                        stream_buf += delta
+                        if _TOOL_TAG_OPEN in stream_buf:
+                            before_tag = stream_buf.split(_TOOL_TAG_OPEN, 1)[0]
+                            if before_tag:
+                                yield LLMResponse(
+                                    role="assistant",
+                                    result_chain=MessageChain(
+                                        chain=[Comp.Plain(before_tag)]
+                                    ),
+                                    is_chunk=True,
+                                )
+                            stream_buf = ""
+                            suppress_stream = True
+                        else:
+                            safe_emit, stream_buf = self._flush_safe_prefix(stream_buf)
+                            if safe_emit:
+                                yield LLMResponse(
+                                    role="assistant",
+                                    result_chain=MessageChain(
+                                        chain=[Comp.Plain(safe_emit)]
+                                    ),
+                                    is_chunk=True,
+                                )
                 elif su_type == "agent_thought_chunk" and content.get("type") == "text":
                     thought = content.get("text")
                     if isinstance(thought, str) and thought:
@@ -817,6 +862,19 @@ class ProviderAntigravityCLI(Provider):
             elif item["type"] == "result":
                 result_obj = item["result"]
                 denied_items = item.get("denied") or []
+
+        # 补发暂存的正常文本尾部（残留的重试提示直接丢弃）
+        if notice_buf and not _CLI_NOTICE_RE.match(notice_buf):
+            chunks.append(notice_buf)
+            if not tools_enabled:
+                yield LLMResponse(
+                    role="assistant",
+                    result_chain=MessageChain(chain=[Comp.Plain(notice_buf)]),
+                    is_chunk=True,
+                )
+            elif not suppress_stream:
+                stream_buf += notice_buf
+            notice_buf = ""
 
         raw_full = "".join(chunks)
         if tools_enabled and stream_buf and not suppress_stream:
