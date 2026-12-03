@@ -15,7 +15,7 @@ import httpx
 
 import astrbot.core.message.components as Comp
 from astrbot.api import logger
-from astrbot.core.agent.message import ContentPart, Message, is_checkpoint_message
+from astrbot.core.agent.message import ContentPart, Message
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import (
@@ -282,7 +282,9 @@ class ProviderAntigravityCLI(Provider):
             `(resolved_system, history_lines, first_msg_sig, current_text, current_images, trailing_tool_lines)`
         """
         raw_items = [
-            item for item in (contexts or []) if not is_checkpoint_message(item)
+            item
+            for item in (contexts or [])
+            if str(self._get_msg_field(item, "role", "")).strip() != "_checkpoint"
         ]
 
         current_text = prompt.strip() if (prompt and prompt.strip()) else ""

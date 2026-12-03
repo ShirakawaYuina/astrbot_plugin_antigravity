@@ -21,6 +21,7 @@ from .runtime import (
 )
 
 # 确保插件加载时立即向 AstrBot 注册 antigravity_cli 提供商适配器
+adapter: Any = None
 try:
     from . import adapter  # noqa: F401
 except Exception as exc:
@@ -31,7 +32,7 @@ except Exception as exc:
     PLUGIN_NAME,
     "mmdong",
     "将 Google Antigravity CLI (agy) 注册为 AstrBot 纯聊天对话模型提供商",
-    "0.4.4",
+    "0.4.5",
 )
 class AntigravityPlugin(Star):
     """管理 Antigravity CLI 常驻 ACP 服务、沙箱策略与诊断指令。"""
@@ -56,27 +57,58 @@ class AntigravityPlugin(Star):
     async def initialize(self) -> None:
         """插件初始化：生成纯聊天权限配置、热刷新已加载 Provider 实例并预热 ACP。"""
         settings_path = sync_sandbox_settings()
-        # 若插件是在 AstrBot 运行期间热重载，自动刷新内存中已实例化的 antigravity_cli Provider
+        # 若插件是在 AstrBot 运行期间热重载，自动刷新或补载 antigravity_cli Provider 实例
         pm = getattr(self.context, "provider_manager", None)
-        if pm is not None:
-            for inst in list(getattr(pm, "provider_insts", [])):
+        if pm is not None and adapter is not None:
+            inst_map = getattr(pm, "inst_map", None)
+            get_merged = getattr(pm, "get_merged_provider_config", None)
+            target_configs: dict[str, dict[str, Any]] = {}
+
+            for raw_cfg in list(getattr(pm, "providers_config", []) or []):
+                if not isinstance(raw_cfg, dict):
+                    continue
+                merged_cfg = get_merged(raw_cfg) if callable(get_merged) else raw_cfg
+                if (
+                    isinstance(merged_cfg, dict)
+                    and merged_cfg.get("enable", False)
+                    and merged_cfg.get("type") == "antigravity_cli"
+                ):
+                    pid = str(merged_cfg.get("id") or "")
+                    existing = inst_map.get(pid) if isinstance(inst_map, dict) else None
+                    if (
+                        existing is None
+                        or type(existing) is not adapter.ProviderAntigravityCLI
+                    ):
+                        cfg_copy = dict(raw_cfg)
+                        cfg_copy.setdefault(
+                            "enable", bool(merged_cfg.get("enable", False))
+                        )
+                        if pid:
+                            target_configs[pid] = cfg_copy
+
+            for inst in list(getattr(pm, "provider_insts", []) or []):
                 cfg = getattr(inst, "provider_config", None)
                 if (
                     isinstance(cfg, dict)
                     and cfg.get("type") == "antigravity_cli"
                     and type(inst) is not adapter.ProviderAntigravityCLI
                 ):
-                    try:
+                    pid = str(cfg.get("id") or "")
+                    if pid and pid not in target_configs:
                         raw_cfg = pm.get_provider_config_by_id(
-                            str(cfg.get("id") or ""), merged=False
+                            pid, merged=False
                         ) or dict(cfg)
-                        await pm.reload(raw_cfg)
-                        logger.info(
-                            "[Antigravity] 已热刷新 Provider 实例: %s",
-                            cfg.get("id"),
-                        )
-                    except Exception as exc:
-                        logger.warning("[Antigravity] 热刷新 Provider 实例失败: %s", exc)
+                        target_configs[pid] = raw_cfg
+
+            for pid, raw_cfg in target_configs.items():
+                try:
+                    await pm.reload(raw_cfg)
+                    logger.info(
+                        "[Antigravity] 已热刷新 Provider 实例: %s",
+                        pid,
+                    )
+                except Exception as exc:
+                    logger.warning("[Antigravity] 热刷新 Provider 实例失败: %s", exc)
         try:
             agy_bin = resolve_agy_binary()
             logger.info(
@@ -123,7 +155,15 @@ class AntigravityPlugin(Star):
             return
 
         if action == "test":
-            model_name = target_model.strip() if target_model.strip() else "gemini-3.8-flash-low"
+            if adapter is None:
+                yield event.plain_result("❌ Antigravity Provider 适配器未加载，请检查启动日志。")
+                return
+            model_name = target_model.strip()
+            if not model_name:
+                models = await ACP_MANAGER.get_models(
+                    str(cfg.get("proxy", "http://mihomo:7890"))
+                )
+                model_name = models[0] if models else "gemini-4-hydrogen-low"
             yield event.plain_result(f"⏳ 正在通过 ACP 常驻服务测试 [{model_name}]...")
             provider = adapter.ProviderAntigravityCLI(
                 {
