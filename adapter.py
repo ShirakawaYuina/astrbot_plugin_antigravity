@@ -893,10 +893,17 @@ class ProviderAntigravityCLI(Provider):
             cached = int(usage_obj.get("cachedReadTokens") or 0)
             out_tok = int(usage_obj.get("outputTokens") or 0)
             thought_tok = int(usage_obj.get("thoughtTokens") or 0)
+            total_tok = int(usage_obj.get("totalTokens") or 0)
+            # agy acp 返回的 outputTokens 通常已计入 thoughtTokens（inputTokens + outputTokens == totalTokens），避免重复累加
+            actual_out = (
+                out_tok + thought_tok
+                if thought_tok > 0 and total_tok == inp + out_tok + thought_tok
+                else out_tok
+            )
             token_usage = TokenUsage(
                 input_other=max(0, inp - cached),
                 input_cached=cached,
-                output=out_tok + thought_tok,
+                output=actual_out,
             )
 
         if tools_enabled:

@@ -32,7 +32,7 @@ except Exception as exc:
     PLUGIN_NAME,
     "mmdong",
     "将 Google Antigravity CLI (agy) 注册为 AstrBot 纯聊天对话模型提供商",
-    "0.4.5",
+    "0.4.6",
 )
 class AntigravityPlugin(Star):
     """管理 Antigravity CLI 常驻 ACP 服务、沙箱策略与诊断指令。"""
